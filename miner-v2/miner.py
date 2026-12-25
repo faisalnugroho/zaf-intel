@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""zaf-intel-v2 Telegraph miner. Stdlib only, free public APIs."""
+import json, ssl, socket, urllib.request, urllib.parse, datetime, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("PORT", "8921"))
+RPC = {
+ "ethereum": "https://ethereum-rpc.publicnode.com",
+ "base": "https://base-rpc.publicnode.com",
+ "arbitrum": "https://arbitrum-one-rpc.publicnode.com",
+ "optimism": "https://optimism-rpc.publicnode.com",
+ "polygon": "https://polygon-bor-rpc.publicnode.com",
+ "sepolia": "https://sepolia.drpc.org",
+}
+TOKENS = {  # symbol -> (chain, address, decimals)
+ "USDC": ("ethereum","0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",6),
+ "USDT": ("ethereum","0xdAC17F958D2ee523a2206206994597C13D831ec7",6),
+ "DAI": ("ethereum","0x6B175474E89094C44Da98b954EedeAC495271d0F",18),
+ "WETH": ("ethereum","0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",18),
+ "WBTC": ("ethereum","0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",8),
+ "LINK": ("ethereum","0x514910771AF9Ca656af840dff83E8264EcF986CA",18),
+ "UNI": ("ethereum","0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",18),
+ "AAVE": ("ethereum","0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9",18),
+}
+def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def get(url, headers=None, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent":"zaf-intel-v2/1.0", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+def rpc(chain, method, params):
+    url = RPC.get(chain.lower(), RPC["ethereum"])
+    last = None
+    for _ in range(3):
+        try:
+            req = urllib.request.Request(url, data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),
+                headers={"Content-Type":"application/json","User-Agent":"zaf-intel-v2/1.0"})
+            with urllib.request.urlopen(req, timeout=12) as r:
+                d = json.load(r)
+            if "error" in d: raise ValueError(str(d["error"]))
+            return d["result"]
+        except Exception as e:
+            last = e
+    raise last
+def price(sym):
+    sym = sym.upper().strip()
+    try:
+        d = get(f"https://api.coinbase.com/v2/prices/{sym}-USD/spot")
+        return float(d["data"]["amount"]), "coinbase"
+    except Exception:
+        ids={"BTC":"bitcoin","ETH":"ethereum","SOL":"solana","BNB":"binancecoin","XRP":"ripple","DOGE":"dogecoin","ADA":"cardano","LINK":"chainlink","AVAX":"avalanche-2","MATIC":"matic-network","DOT":"polkadot","LTC":"litecoin","UNI":"uniswap","AAVE":"aave","USDC":"usd-coin","USDT":"tether"}
+        cid = ids.get(sym, sym.lower())
+        d = get(f"https://api.coingecko.com/api/v3/simple/price?ids={cid}&vs_currencies=usd")
+        return float(d[cid]["usd"]), "coingecko"
+def fx_rates():
+    return get("https://api.frankfurter.dev/v1/latest?base=USD")["rates"]
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send_json(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path); q = {k:v[0] for k,v in urllib.parse.parse_qs(u.query).items()}
+        p = u.path.rstrip("/") or "/"
+        try:
+            if p in ("/","/health"):
+                return self.send_json(200, {"status":"ok","miner":"zaf-intel-v2","as_of":now()})
+            if p == "/miner.yaml":
+                with open(os.path.join(os.path.dirname(__file__),"miner.yaml"),"rb") as f: b=f.read()
+                self.send_response(200); self.send_header("Content-Type","text/yaml")
+                self.send_header("Content-Length",str(len(b))); self.end_headers(); return self.wfile.write(b)
+            if p == "/price":
+                sym = q.get("symbol") or q.get("asset") or "BTC"
+                v,src = price(sym)
+                return self.send_json(200, {"symbol":sym.upper(),"price_usd":v,"source":src,"as_of":now()})
+            if p == "/fx":
+                cur = (q.get("currency") or q.get("quote") or "EUR").upper()
+                rates = fx_rates()
+                if cur == "USD": rate = 1.0
+                elif cur in rates: rate = rates[cur]
+                else: return self.send_json(404, {"error":f"unknown currency {cur}"})
+                return self.send_json(200, {"pair":f"USD/{cur}","currency":cur,"rate":rate,"source":"frankfurter.dev (ECB)","as_of":now()})
+            if p == "/convert":
+                frm=(q.get("from_currency") or q.get("from") or "USD").upper()
+                to=(q.get("to_currency") or q.get("to") or "EUR").upper()
+                amt=float(q.get("amount") or 100)
+                rates=fx_rates(); rates["USD"]=1.0
+                if frm not in rates or to not in rates: return self.send_json(404,{"error":"unknown currency"})
+                conv = amt/rates[frm]*rates[to]
+                return self.send_json(200, {"from_currency":frm,"to_currency":to,"amount":amt,"converted_amount":conv,"rate":rates[to]/rates[frm],"source":"frankfurter.dev (ECB)","as_of":now()})
+            if p == "/ssl":
+                host=(q.get("host") or q.get("hostname") or q.get("domain") or "example.com").strip()
+                host=host.replace("https://","").replace("http://","").split("/")[0].split(":")[0]
+                valid=False; detail=""
+                try:
+                    req=urllib.request.Request(f"https://{host}/",headers={"User-Agent":"zaf-intel-v2/1.0"})
+                    with urllib.request.urlopen(req,timeout=10) as r:
+                        valid=True; detail=f"HTTPS {r.status} with verified certificate"
+                except urllib.error.HTTPError as e:
+                    valid=True; detail=f"HTTPS {e.code} with verified certificate"
+                except Exception as e:
+                    detail=str(e)[:200]
+                return self.send_json(200, {"host":host,"certificate_valid":valid,"valid":valid,"detail":detail,"as_of":now()})
+            if p == "/dns":
+                name=q.get("name") or q.get("domain") or q.get("host") or "example.com"
+                rtype=(q.get("record_type") or q.get("type") or "A").upper()
+                d=get(f"https://cloudflare-dns.com/dns-query?name={urllib.parse.quote(name)}&type={rtype}",
+                      {"Accept":"application/dns-json"})
+                ans=d.get("Answer") or []
+                return self.send_json(200, {"name":name,"record_type":rtype,"has_record":len(ans)>0,
+                    "records":[a.get("data") for a in ans],"source":"cloudflare-dns.com DoH","as_of":now()})
+            if p == "/cve":
+                cid=(q.get("cve_id") or q.get("cve") or q.get("id") or "").upper()
+                if not cid: return self.send_json(400,{"error":"cve_id required, e.g. CVE-2021-44228"})
+                d=get(f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cid}",timeout=20)
+                vulns=d.get("vulnerabilities") or []
+                if not vulns: return self.send_json(404,{"error":f"{cid} not found in NVD"})
+                metrics=vulns[0]["cve"].get("metrics",{})
+                score=None; severity=None; version=None
+                for key in ("cvssMetricV31","cvssMetricV30","cvssMetricV2"):
+                    arr=metrics.get(key) or []
+                    prim=[m for m in arr if m.get("type")=="Primary"] or arr
+                    if prim:
+                        cd=prim[0]["cvssData"]; score=float(cd["baseScore"]); severity=cd.get("baseSeverity"); version=cd.get("version"); break
+                if score is None: return self.send_json(404,{"error":f"no CVSS score for {cid}"})
+                return self.send_json(200, {"cve_id":cid,"cvss_score":score,"severity":severity,"cvss_version":version,"source":"NVD","as_of":now()})
+            if p == "/gas":
+                chain=(q.get("chain") or "ethereum").lower()
+                wei=int(rpc(chain,"eth_gasPrice",[]),16); gwei=wei/1e9
+                native={"ethereum":"ETH","base":"ETH","arbitrum":"ETH","optimism":"ETH","polygon":"MATIC","sepolia":"ETH"}.get(chain,"ETH")
+                try: np,_=price(native)
+                except Exception: np=0
+                return self.send_json(200, {"chain":chain,"gas_price_gwei":gwei,"transfer_fee_usd":21000*wei/1e18*np,"as_of":now()})
+            if p == "/tvl":
+                proto=(q.get("protocol") or q.get("name") or "aave").lower().strip()
+                slug=proto.replace(" ","-")
+                req=urllib.request.Request(f"https://api.llama.fi/tvl/{slug}",headers={"User-Agent":"zaf-intel-v2/1.0"})
+                with urllib.request.urlopen(req,timeout=15) as r: tvl=float(r.read().decode())
+                return self.send_json(200, {"protocol_or_chain":slug,"protocol":slug,"tvl_usd":tvl,"source":"DefiLlama","as_of":now()})
+            if p == "/yield":
+                project=(q.get("project") or "aave-v3").lower(); sym=(q.get("symbol") or "USDC").upper(); chain=q.get("chain") or "Ethereum"
+                d=get("https://yields.llama.fi/pools",timeout=25)
+                pools=[x for x in d["data"] if x.get("project")==project and x.get("symbol","").upper()==sym and x.get("chain","").lower()==chain.lower()]
+                if not pools: return self.send_json(404,{"error":"pool not found"})
+                best=max(pools,key=lambda x:x.get("tvlUsd") or 0)
+                return self.send_json(200, {"project":project,"symbol":sym,"chain":chain,
+                    "supply_apy":round(float(best["apyBase"])*100,4),"apy_percent":best["apyBase"],
+                    "tvl_usd":best.get("tvlUsd"),"source":"DefiLlama yields","as_of":now()})
+            if p == "/balance":
+                addr=q.get("address") or ""; chain=(q.get("chain") or "ethereum").lower(); token=(q.get("token") or "").strip()
+                if not addr: return self.send_json(400,{"error":"address required"})
+                if token:
+                    if token.upper() in TOKENS: _,taddr,dec=TOKENS[token.upper()]
+                    elif token.startswith("0x"): taddr,dec=token,18
+                    else: return self.send_json(404,{"error":"unknown token"})
+                    data="0x70a08231"+addr.lower().replace("0x","").rjust(64,"0")
+                    res=rpc(chain,"eth_call",[{"to":taddr,"data":data},"latest"])
+                    bal=int(res,16)/10**dec
+                else:
+                    bal=int(rpc(chain,"eth_getBalance",[addr,"latest"]),16)/1e18
+                return self.send_json(200, {"address":addr,"chain":chain,"token":token or "native","balance":bal,"as_of":now()})
+            if p == "/tx":
+                txh=q.get("tx_hash") or q.get("hash") or ""; chain=(q.get("chain") or "ethereum").lower()
+                if not txh: return self.send_json(400,{"error":"tx_hash required"})
+                tx=rpc(chain,"eth_getTransactionByHash",[txh])
+                if not tx: return self.send_json(200,{"tx_hash":txh,"chain":chain,"status":"not_found","as_of":now()})
+                rc=rpc(chain,"eth_getTransactionReceipt",[txh])
+                status="pending" if not rc else ("confirmed" if int(rc.get("status","0x1"),16)==1 else "reverted")
+                return self.send_json(200, {"tx_hash":txh,"chain":chain,"status":status,
+                    "from":tx.get("from"),"to":tx.get("to"),
+                    "value_wei":str(int(tx.get("value","0x0"),16)),
+                    "block_number":int(tx["blockNumber"],16) if tx.get("blockNumber") else None,"as_of":now()})
+            if p == "/supply":
+                token=(q.get("token") or "USDC").strip()
+                # token may arrive as "USDC on Ethereum" etc.
+                word=token.split()[0].upper()
+                if word in TOKENS: chain,taddr,dec=TOKENS[word]
+                elif token.startswith("0x"): chain,taddr,dec="ethereum",token.split()[0],18
+                else: return self.send_json(404,{"error":"unknown token; use symbol like USDC or contract address"})
+                res=rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"])
+                return self.send_json(200, {"token":word,"chain":chain,"contract":taddr,
+                    "total_supply":int(res,16)/10**dec,"as_of":now()})
+            return self.send_json(404, {"error":"unknown endpoint","path":p})
+        except Exception as e:
+            return self.send_json(502, {"error":str(e)[:300],"path":p,"as_of":now()})
+    do_POST = do_GET
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0",PORT),H).serve_forever()
