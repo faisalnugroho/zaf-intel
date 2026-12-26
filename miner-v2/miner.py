@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """zaf-intel-v2 Telegraph miner. Stdlib only, free public APIs."""
-import json, ssl, socket, urllib.request, urllib.parse, datetime, os
+import json, ssl, socket, subprocess, urllib.request, urllib.parse, datetime, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8921"))
@@ -23,19 +23,28 @@ TOKENS = {  # symbol -> (chain, address, decimals)
  "AAVE": ("ethereum","0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9",18),
 }
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def curl_fetch(url, headers=None, data=None, timeout=12):
+    # Upstream fetches go through curl: this VM's egress proxy does not
+    # answer Python urllib CONNECTs from a systemd service, but curl works.
+    cmd = ["curl","-s","-m",str(timeout),"-A","zaf-intel-v2/1.0","-w","\n%{http_code}"]
+    for k,v in (headers or {}).items(): cmd += ["-H", f"{k}: {v}"]
+    if data is not None: cmd += ["-H","Content-Type: application/json","--data-binary", data.decode()]
+    cmd.append(url)
+    out = subprocess.run(cmd, capture_output=True, timeout=timeout+5)
+    body, _, code = out.stdout.rpartition(b"\n")
+    if out.returncode != 0:
+        raise RuntimeError(f"curl exit {out.returncode}: {out.stderr.decode(errors='replace')[:200]}")
+    return int(code or 0), body
 def get(url, headers=None, timeout=12):
-    req = urllib.request.Request(url, headers={"User-Agent":"zaf-intel-v2/1.0", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+    _, body = curl_fetch(url, headers, timeout=timeout)
+    return json.loads(body)
 def rpc(chain, method, params):
     url = RPC.get(chain.lower(), RPC["ethereum"])
     last = None
     for _ in range(3):
         try:
-            req = urllib.request.Request(url, data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(),
-                headers={"Content-Type":"application/json","User-Agent":"zaf-intel-v2/1.0"})
-            with urllib.request.urlopen(req, timeout=12) as r:
-                d = json.load(r)
+            _, body = curl_fetch(url, data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(), timeout=12)
+            d = json.loads(body)
             if "error" in d: raise ValueError(str(d["error"]))
             return d["result"]
         except Exception as e:
@@ -94,11 +103,8 @@ class H(BaseHTTPRequestHandler):
                 host=host.replace("https://","").replace("http://","").split("/")[0].split(":")[0]
                 valid=False; detail=""
                 try:
-                    req=urllib.request.Request(f"https://{host}/",headers={"User-Agent":"zaf-intel-v2/1.0"})
-                    with urllib.request.urlopen(req,timeout=10) as r:
-                        valid=True; detail=f"HTTPS {r.status} with verified certificate"
-                except urllib.error.HTTPError as e:
-                    valid=True; detail=f"HTTPS {e.code} with verified certificate"
+                    code,_ = curl_fetch(f"https://{host}/", timeout=10)
+                    valid=True; detail=f"HTTPS {code} with verified certificate"
                 except Exception as e:
                     detail=str(e)[:200]
                 return self.send_json(200, {"host":host,"certificate_valid":valid,"valid":valid,"detail":detail,"as_of":now()})
@@ -135,8 +141,8 @@ class H(BaseHTTPRequestHandler):
             if p == "/tvl":
                 proto=(q.get("protocol") or q.get("name") or "aave").lower().strip()
                 slug=proto.replace(" ","-")
-                req=urllib.request.Request(f"https://api.llama.fi/tvl/{slug}",headers={"User-Agent":"zaf-intel-v2/1.0"})
-                with urllib.request.urlopen(req,timeout=15) as r: tvl=float(r.read().decode())
+                _, body = curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=15)
+                tvl=float(body.decode())
                 return self.send_json(200, {"protocol_or_chain":slug,"protocol":slug,"tvl_usd":tvl,"source":"DefiLlama","as_of":now()})
             if p == "/yield":
                 project=(q.get("project") or "aave-v3").lower(); sym=(q.get("symbol") or "USDC").upper(); chain=q.get("chain") or "Ethereum"

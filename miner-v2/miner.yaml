@@ -9,6 +9,72 @@ description: 'Live deterministic market and on-chain data for Mission 01 Exchang
   APY (DefiLlama), wallet balances, transaction lookup and token total supply via public JSON-RPC. Every
   answer is fetched live at question time and carries its source and timestamp.'
 base_url: https://vqlivuq2gpmjhjiywd3vhp32y4.srv.us
+input_schema:
+  type: object
+  properties:
+    symbol:
+      type: string
+    currency:
+      type: string
+    from_currency:
+      type: string
+    to_currency:
+      type: string
+    amount:
+      type: number
+    host:
+      type: string
+    name:
+      type: string
+    record_type:
+      type: string
+    cve_id:
+      type: string
+    chain:
+      type: string
+    protocol:
+      type: string
+    project:
+      type: string
+    address:
+      type: string
+    token:
+      type: string
+    tx_hash:
+      type: string
+output_schema:
+  type: object
+  properties:
+    price_usd:
+      type: number
+    rate:
+      type: number
+    converted_amount:
+      type: number
+    certificate_valid:
+      type: boolean
+    has_record:
+      type: boolean
+    cvss_score:
+      type: number
+    gas_price_gwei:
+      type: number
+    transfer_fee_usd:
+      type: number
+    tvl_usd:
+      type: number
+    supply_apy:
+      type: number
+    balance:
+      type: number
+    total_supply:
+      type: number
+    status:
+      type: string
+    source:
+      type: string
+    as_of:
+      type: string
 docs:
   repository: https://github.com/faisalnugroho/zaf-intel
 endpoints:

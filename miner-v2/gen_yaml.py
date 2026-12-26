@@ -15,6 +15,21 @@ doc = {
  "name":"ZAF Intel v2 — Exchange & DeFi data",
  "description":"Live deterministic market and on-chain data for Mission 01 Exchange and Mission 14 Web3 Native & DeFi: crypto spot prices (Coinbase), ECB FX rates and conversion (frankfurter.dev), TLS certificate validity, DNS records (Cloudflare DoH), CVE CVSS v3 scores (NVD), EVM gas prices, protocol TVL and supply APY (DefiLlama), wallet balances, transaction lookup and token total supply via public JSON-RPC. Every answer is fetched live at question time and carries its source and timestamp.",
  "base_url":BASE,
+ # Node now requires top-level input_schema/output_schema (competitor
+ # updateMiner rejections 24-25 Dec 2026); guide still calls them optional.
+ "input_schema":{"type":"object","properties":{k:{"type":t} for k,t in [
+   ("symbol","string"),("currency","string"),("from_currency","string"),
+   ("to_currency","string"),("amount","number"),("host","string"),
+   ("name","string"),("record_type","string"),("cve_id","string"),
+   ("chain","string"),("protocol","string"),("project","string"),
+   ("address","string"),("token","string"),("tx_hash","string")]}},
+ "output_schema":{"type":"object","properties":{k:{"type":t} for k,t in [
+   ("price_usd","number"),("rate","number"),("converted_amount","number"),
+   ("certificate_valid","boolean"),("has_record","boolean"),
+   ("cvss_score","number"),("gas_price_gwei","number"),
+   ("transfer_fee_usd","number"),("tvl_usd","number"),
+   ("supply_apy","number"),("balance","number"),("total_supply","number"),
+   ("status","string"),("source","string"),("as_of","string")]}},
  "docs":{"repository":"https://github.com/faisalnugroho/zaf-intel"},
  "endpoints":[
   ep("/price","Current spot price of a cryptocurrency in US dollars. Query param symbol is the asset ticker, e.g. BTC, ETH, SOL, BNB, XRP. Returns price_usd as a number.",["CRYPTO_PRICE_USD"],[("symbol","string","Asset symbol, e.g. BTC")]),
