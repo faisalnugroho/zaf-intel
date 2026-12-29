@@ -7,7 +7,7 @@ description: 'Live deterministic market and on-chain data for Mission 01 Exchang
   Native & DeFi: crypto spot prices (Coinbase), ECB FX rates and conversion (frankfurter.dev), TLS certificate
   validity, DNS records (Cloudflare DoH), CVE CVSS v3 scores (NVD), EVM gas prices, protocol TVL and supply
   APY (DefiLlama), wallet balances, transaction lookup and token total supply via public JSON-RPC. Every
-  answer is fetched live at question time, cached briefly where safe (v6), and carries its source and
+  answer is fetched live at question time, cached briefly where safe (v7), and carries its source and
   timestamp.'
 base_url: https://vqlivuq2gpmjhjiywd3vhp32y4.srv.us
 input_schema:
@@ -186,21 +186,6 @@ endpoints:
         intents:
         - '*'
         description: CVE identifier, e.g. CVE-2021-44228
-- path: /gas
-  external_path: /gas
-  method: GET
-  description: Current EVM gas price in gwei for a chain (ethereum, base, arbitrum, optimism, polygon,
-    sepolia) via public JSON-RPC eth_gasPrice. Param chain. Returns gas_price_gwei and transfer_fee_usd.
-  intents:
-  - GAS_PRICE_GENERAL
-  params:
-    query:
-      required:
-      - name: chain
-        type: string
-        intents:
-        - '*'
-        description: Blockchain network, e.g. ethereum or base
 - path: /tvl
   external_path: /tvl
   method: GET
@@ -287,22 +272,6 @@ endpoints:
         intents:
         - '*'
         description: Chain of the transaction, e.g. ethereum, base, sepolia
-- path: /supply
-  external_path: /supply
-  method: GET
-  description: Current total supply of a token in whole tokens (decimals applied), read on-chain via ERC-20
-    totalSupply. Param token is a symbol such as USDC, USDT, DAI, WETH or a contract address. Returns
-    total_supply.
-  intents:
-  - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
-  params:
-    query:
-      required:
-      - name: token
-        type: string
-        intents:
-        - '*'
-        description: Token symbol or contract address, e.g. USDC
 semantics:
   signal_mapping:
     label_field: source
@@ -315,12 +284,10 @@ semantics:
   - SSL_VERIFICATION_CERT
   - DNS_RECORD_LOOKUP_GENERAL
   - CVE_LOOKUP_CVSS
-  - GAS_PRICE_GENERAL
   - TVL_LOOKUP_GENERAL
   - CRYPTO_YIELD_RATE_GENERAL
   - WALLET_BALANCE_CHECK_GENERAL
   - ONCHAIN_TX_LOOKUP_GENERAL
-  - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
 intent_mapping:
   CRYPTO_PRICE_USD:
     endpoint: /price
@@ -392,20 +359,6 @@ intent_mapping:
     output:
       cvss_score:
         path: cvss_score
-  GAS_PRICE_GENERAL:
-    endpoint: /gas
-    input:
-      chain:
-        from: chain
-    output:
-      chain:
-        path: chain
-      gas_price_gwei:
-        path: gas_price_gwei
-      transfer_fee_usd:
-        path: transfer_fee_usd
-      as_of:
-        path: as_of
   TVL_LOOKUP_GENERAL:
     endpoint: /tvl
     input:
@@ -464,13 +417,5 @@ intent_mapping:
         path: to
       block_number:
         path: block_number
-  TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL:
-    endpoint: /supply
-    input:
-      token:
-        from: token
-    output:
-      total_supply:
-        path: total_supply
 errors:
   message_path: error
