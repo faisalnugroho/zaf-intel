@@ -34,7 +34,7 @@ serving 14 canonical Intents, each fetched live from a named free source:
   (SSH reverse tunnel; the subdomain is derived from our tunnel key, so it
   is stable across reconnects, and a watchdog restarts miner + tunnel)
 - Miner YAML: `miner-v2/miner.yaml` in this repo, SHA-256
-  `0c0547c3bda76eb43d4a8c1e032900987743a35b41d5c20ec74776ad69eb8f9d`,
+  `8ee60e24ba019d1c037a51bcd2f1985147bdd7fd0e96a10c2491f8fd00808104`,
   with per-Intent `intent_mapping` so the node reads fields by path.
 - Registration: Ethereum Sepolia Diamond
   `0x72a70e949362670Bf8bceAd24eFC5b8f950aa08b`, bond 2.15 test USDC for

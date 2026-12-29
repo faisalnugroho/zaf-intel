@@ -260,16 +260,46 @@ class H(BaseHTTPRequestHandler):
                     "value_wei":str(int(tx.get("value","0x0"),16)),
                     "block_number":int(tx["blockNumber"],16) if tx.get("blockNumber") else None,"as_of":now()})
             if p == "/supply":
-                token=(q.get("token") or "USDC").strip()
-                # token may arrive as "USDC on Ethereum" etc.
-                word=token.split()[0].upper()
-                word={"WETH":"WETH","ETH":"WETH","WBTC":"WBTC","BTC":"WBTC"}.get(word,word)
-                if word in TOKENS: chain,taddr,dec=TOKENS[word]
-                elif token.startswith("0x"): chain,taddr,dec="ethereum",token.split()[0],18
-                else: return self.send_json(404,{"error":"unknown token; use symbol like USDC or contract address"})
-                supply=cached("supply:"+taddr.lower(),60,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"]),16)/10**dec)
-                return self.send_json(200, {"token":word,"chain":chain,"contract":taddr,
-                    "total_supply":supply,"as_of":now()})
+                token=(q.get("token") or q.get("symbol") or "USDC").strip()
+                word=token.split()[0].upper().strip(".,")
+                CG={"BTC":"bitcoin","ETH":"ethereum","SOL":"solana","XRP":"ripple","ADA":"cardano","DOGE":"dogecoin",
+                 "DOT":"polkadot","LTC":"litecoin","BCH":"bitcoin-cash","NEAR":"near","APT":"aptos","SUI":"sui",
+                 "INJ":"injective-protocol","SEI":"sei-network","TIA":"celestia","FIL":"filecoin","ICP":"internet-computer",
+                 "ETC":"ethereum-classic","XLM":"stellar","HBAR":"hedera-hashgraph","VET":"vechain","ALGO":"algorand",
+                 "ATOM":"cosmos","FTM":"fantom","SAND":"the-sandbox","MANA":"decentraland","AXS":"axie-infinity",
+                 "GRT":"the-graph","SNX":"havven","CRV":"curve-dao-token","MKR":"maker","COMP":"compound-governance-token",
+                 "SUSHI":"sushi","YFI":"yearn-finance","LDO":"lido-dao","RPL":"rocket-pool","ENS":"ethereum-name-service",
+                 "DYDX":"dydx-chain","GMX":"gmx","PENDLE":"pendle","ENA":"ethena","ETHFI":"ether-fi","WLD":"worldcoin-wld",
+                 "JUP":"jupiter-exchange-solana","PYTH":"pyth-network","ONDO":"ondo-finance","FET":"fetch-ai",
+                 "RENDER":"render-token","RNDR":"render-token","IMX":"immutable-x","STX":"blockstack","KAS":"kaspa",
+                 "TAO":"bittensor","BNB":"binancecoin","TRX":"tron","SHIB":"shiba-inu","PEPE":"pepe","ARB":"arbitrum",
+                 "OP":"optimism","MATIC":"matic-network","POL":"polygon-ecosystem-token","AVAX":"avalanche-2",
+                 "LINK":"chainlink","UNI":"uniswap","AAVE":"aave","USDC":"usd-coin","USDT":"tether","DAI":"dai",
+                 "WBTC":"wrapped-bitcoin","WETH":"weth","TON":"the-open-network","CRO":"crypto-com-chain",
+                 "OKB":"okb","LEO":"leo-token","MNT":"mantle","CORE":"coredaoorg","GT":"gatechain-token"}
+                if token.startswith("0x"):
+                    chain=norm_chain(q.get("chain")); taddr=token.split()[0]
+                    try: dec=int(rpc(chain,"eth_call",[{"to":taddr,"data":"0x313ce567"},"latest"]),16)
+                    except Exception: dec=18
+                    supply=cached("supply:"+chain+":"+taddr.lower(),60,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"]),16)/10**dec)
+                    return self.send_json(200, {"token":word,"chain":chain,"contract":taddr,"total_supply":supply,
+                        "supply":supply,"circulating_supply":supply,"as_of":now()})
+                if word in TOKENS and word not in ("USDC","USDT"):
+                    chain,taddr,dec=TOKENS[word]
+                    supply=cached("supply:"+taddr.lower(),60,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"]),16)/10**dec)
+                    return self.send_json(200, {"token":word,"chain":chain,"contract":taddr,"total_supply":supply,
+                        "supply":supply,"circulating_supply":supply,"source":"on-chain totalSupply()","as_of":now()})
+                cid=CG.get(word) or word.lower()
+                def cg_supply():
+                    d=get(f"https://api.coingecko.com/api/v3/coins/{cid}?localization=false&tickers=false&community_data=false&developer_data=false",timeout=6)
+                    m=d.get("market_data") or {}
+                    return {"total":m.get("total_supply"),"circ":m.get("circulating_supply"),"max":m.get("max_supply")}
+                r=cached("cgsupply:"+cid,300,cg_supply)
+                total=r["total"] if r["total"] is not None else r["circ"]
+                if total is None: return self.send_json(404,{"error":"unknown token"})
+                return self.send_json(200, {"token":word,"chain":(q.get("chain") or "ethereum").lower(),
+                    "total_supply":total,"supply":total,"circulating_supply":r["circ"],"max_supply":r["max"],
+                    "source":"CoinGecko","as_of":now()})
             return self.send_json(404, {"error":"unknown endpoint","path":p})
         except Exception as e:
             return self.send_json(502, {"error":str(e)[:300],"path":p,"as_of":now()})
