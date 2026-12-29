@@ -289,17 +289,41 @@ class H(BaseHTTPRequestHandler):
                     supply=cached("supply:"+taddr.lower(),60,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"]),16)/10**dec)
                     return self.send_json(200, {"token":word,"chain":chain,"contract":taddr,"total_supply":supply,
                         "supply":supply,"circulating_supply":supply,"source":"on-chain totalSupply()","as_of":now()})
+                NAMES={"BITCOIN":"BTC","ETHEREUM":"ETH","SOLANA":"SOL","USD":"USDC","TETHER":"USDT","RIPPLE":"XRP",
+                 "CARDANO":"ADA","DOGECOIN":"DOGE","CHAINLINK":"LINK","UNISWAP":"UNI","POLKADOT":"DOT","LITECOIN":"LTC"}
+                word=NAMES.get(word,word)
                 cid=CG.get(word) or word.lower()
+                PAP={"BTC":"btc-bitcoin","ETH":"eth-ethereum","SOL":"sol-solana","USDC":"usdc-usd-coin","USDT":"usdt-tether",
+                 "XRP":"xrp-xrp","DOGE":"doge-dogecoin","ADA":"ada-cardano","LINK":"link-chainlink","UNI":"uni-uniswap",
+                 "AAVE":"aave-aave","DAI":"dai-dai","SHIB":"shib-shiba-inu","PEPE":"pepe-pepe","ARB":"arb-arbitrum",
+                 "OP":"op-optimism","MATIC":"matic-polygon","AVAX":"avax-avalanche","DOT":"dot-polkadot","LTC":"ltc-litecoin",
+                 "NEAR":"near-near-protocol","APT":"apt-aptos","SUI":"sui-sui","BNB":"bnb-binance-coin","TRX":"trx-tron",
+                 "TON":"ton-toncoin","WBTC":"wbtc-wrapped-bitcoin","WETH":"weth-weth","ATOM":"atom-cosmos","FIL":"fil-filecoin",
+                 "ICP":"icp-internet-computer","ETC":"etc-ethereum-classic","XLM":"xlm-stellar","HBAR":"hbar-hedera-hashgraph",
+                 "VET":"vet-vechain","ALGO":"algo-algorand","INJ":"inj-injective","SEI":"sei-sei","TIA":"tia-celestia",
+                 "BCH":"bch-bitcoin-cash","GRT":"grt-the-graph","SNX":"snx-synthetix","CRV":"crv-curve-dao-token",
+                 "MKR":"mkr-maker","COMP":"comp-compound","SUSHI":"sushi-sushiswap","YFI":"yfi-yearn-finance",
+                 "LDO":"ldo-lido-dao","ENS":"ens-ethereum-name-service","DYDX":"dydx-dydx","GMX":"gmx-gmx",
+                 "PENDLE":"pendle-pendle","ENA":"ena-ethena","WLD":"wld-worldcoin","JUP":"jup-jupiter","PYTH":"pyth-pyth-network",
+                 "ONDO":"ondo-ondo","FET":"fet-fetch-ai","RENDER":"render-render","IMX":"imx-immutable","STX":"stx-stacks",
+                 "KAS":"kas-kaspa","TAO":"tao-bittensor","SAND":"sand-the-sandbox","MANA":"mana-decentraland","AXS":"axs-axie-infinity"}
                 def cg_supply():
+                    pid=PAP.get(word)
+                    if pid:
+                        try:
+                            d=get(f"https://api.coinpaprika.com/v1/tickers/{pid}",timeout=6)
+                            if d.get("total_supply") or d.get("circulating_supply"):
+                                return {"total":d.get("total_supply"),"circ":d.get("circulating_supply"),"max":d.get("max_supply")}
+                        except Exception: pass
                     d=get(f"https://api.coingecko.com/api/v3/coins/{cid}?localization=false&tickers=false&community_data=false&developer_data=false",timeout=6)
                     m=d.get("market_data") or {}
                     return {"total":m.get("total_supply"),"circ":m.get("circulating_supply"),"max":m.get("max_supply")}
-                r=cached("cgsupply:"+cid,300,cg_supply)
+                r=cached("cgsupply:"+cid,900,cg_supply)
                 total=r["total"] if r["total"] is not None else r["circ"]
                 if total is None: return self.send_json(404,{"error":"unknown token"})
                 return self.send_json(200, {"token":word,"chain":(q.get("chain") or "ethereum").lower(),
-                    "total_supply":total,"supply":total,"circulating_supply":r["circ"],"max_supply":r["max"],
-                    "source":"CoinGecko","as_of":now()})
+                    "total_supply":total,"supply":total,"circulating_supply":r["circ"] if r["circ"] is not None else total,"max_supply":r["max"],
+                    "source":"CoinPaprika/CoinGecko","as_of":now()})
             return self.send_json(404, {"error":"unknown endpoint","path":p})
         except Exception as e:
             return self.send_json(502, {"error":str(e)[:300],"path":p,"as_of":now()})

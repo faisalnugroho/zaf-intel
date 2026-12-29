@@ -7,7 +7,7 @@ description: 'Live deterministic market and on-chain data for Mission 01 Exchang
   Native & DeFi: crypto spot prices (Coinbase), ECB FX rates and conversion (frankfurter.dev), TLS certificate
   validity, DNS records (Cloudflare DoH), CVE CVSS v3 scores (NVD), EVM gas prices, protocol TVL and supply
   APY (DefiLlama), wallet balances, transaction lookup and token total supply via public JSON-RPC. Every
-  answer is fetched live at question time, cached briefly where safe (v5), and carries its source and
+  answer is fetched live at question time, cached briefly where safe (v6), and carries its source and
   timestamp.'
 base_url: https://vqlivuq2gpmjhjiywd3vhp32y4.srv.us
 input_schema:
