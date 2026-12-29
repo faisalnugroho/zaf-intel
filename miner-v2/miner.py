@@ -148,8 +148,17 @@ class H(BaseHTTPRequestHandler):
                 d=get(f"https://cloudflare-dns.com/dns-query?name={urllib.parse.quote(name)}&type={rtype}",
                       {"Accept":"application/dns-json"})
                 ans=d.get("Answer") or []
-                return self.send_json(200, {"name":name,"record_type":rtype,"has_record":len(ans)>0,
-                    "records":[a.get("data") for a in ans],"source":"cloudflare-dns.com DoH","as_of":now()})
+                raw=[a.get("data") for a in ans]
+                clean=[]
+                for r in raw:
+                    v=str(r).strip().strip('"').rstrip(".")
+                    if rtype=="MX" and " " in v: v=v.split(None,1)[1].rstrip(".")
+                    clean.append(v)
+                return self.send_json(200, {"name":name,"domain":name,"record_type":rtype,"type":rtype,
+                    "has_record":len(ans)>0,"exists":len(ans)>0,"count":len(clean),
+                    "records":clean,"values":clean,"answers":clean,"record":clean[0] if clean else None,
+                    "value":clean[0] if clean else None,"answer":clean[0] if clean else None,
+                    "raw_records":raw,"source":"cloudflare-dns.com DoH","as_of":now()})
             if p == "/cve":
                 cid=(q.get("cve_id") or q.get("cve") or q.get("id") or "").upper()
                 if not cid: return self.send_json(400,{"error":"cve_id required, e.g. CVE-2021-44228"})
