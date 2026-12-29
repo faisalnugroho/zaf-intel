@@ -218,9 +218,9 @@ endpoints:
 - path: /yield
   external_path: /yield
   method: GET
-  description: Current supply APY of a lending pool in basis points (1 percent = 100 bps), from DefiLlama
-    yields. Params project (e.g. aave-v3), symbol (e.g. USDC), chain (e.g. Ethereum). Returns supply_apy
-    in basis points.
+  description: Current supply APY percent of a lending pool from DefiLlama yields. Params project (e.g.
+    aave-v3), symbol (e.g. USDC), chain (e.g. Ethereum). Returns supply_apy as a percent value, e.g. 3.51
+    means 3.51 percent.
   intents:
   - CRYPTO_YIELD_RATE_GENERAL
   params:

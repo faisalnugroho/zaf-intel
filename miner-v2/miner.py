@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """zaf-intel-v2 Telegraph miner. Stdlib only, free public APIs."""
-import json, ssl, socket, subprocess, urllib.request, urllib.parse, datetime, os
+import json, ssl, socket, subprocess, urllib.request, urllib.parse, datetime, os, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8921"))
@@ -23,7 +23,7 @@ TOKENS = {  # symbol -> (chain, address, decimals)
  "AAVE": ("ethereum","0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9",18),
 }
 def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
-def curl_fetch(url, headers=None, data=None, timeout=12):
+def curl_fetch(url, headers=None, data=None, timeout=6):
     # Upstream fetches go through curl: this VM's egress proxy does not
     # answer Python urllib CONNECTs from a systemd service, but curl works.
     cmd = ["curl","-s","-m",str(timeout),"-A","zaf-intel-v2/1.0","-w","\n%{http_code}"]
@@ -35,15 +35,15 @@ def curl_fetch(url, headers=None, data=None, timeout=12):
     if out.returncode != 0:
         raise RuntimeError(f"curl exit {out.returncode}: {out.stderr.decode(errors='replace')[:200]}")
     return int(code or 0), body
-def get(url, headers=None, timeout=12):
+def get(url, headers=None, timeout=6):
     _, body = curl_fetch(url, headers, timeout=timeout)
     return json.loads(body)
 def rpc(chain, method, params):
     url = RPC.get(chain.lower(), RPC["ethereum"])
     last = None
-    for _ in range(3):
+    for _ in range(2):
         try:
-            _, body = curl_fetch(url, data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(), timeout=12)
+            _, body = curl_fetch(url, data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params}).encode(), timeout=6)
             d = json.loads(body)
             if "error" in d: raise ValueError(str(d["error"]))
             return d["result"]
@@ -52,6 +52,8 @@ def rpc(chain, method, params):
     raise last
 def price(sym):
     sym = sym.upper().strip()
+    return cached("price:"+sym,30,lambda: _price_live(sym))
+def _price_live(sym):
     try:
         d = get(f"https://api.coinbase.com/v2/prices/{sym}-USD/spot")
         return float(d["data"]["amount"]), "coinbase"
@@ -60,8 +62,24 @@ def price(sym):
         cid = ids.get(sym, sym.lower())
         d = get(f"https://api.coingecko.com/api/v3/simple/price?ids={cid}&vs_currencies=usd")
         return float(d[cid]["usd"]), "coingecko"
+_cache={}
+def cached(key, ttl, fn):
+    now_t=time.time(); hit=_cache.get(key)
+    if hit and now_t-hit[0]<ttl: return hit[1]
+    try:
+        v=fn(); _cache[key]=(now_t,v); return v
+    except Exception:
+        if hit: return hit[1]
+        raise
 def fx_rates():
-    return get("https://api.frankfurter.dev/v1/latest?base=USD")["rates"]
+    return cached("fx",600,lambda: get("https://api.frankfurter.dev/v1/latest?base=USD")["rates"])
+def yield_pools():
+    return cached("pools",900,lambda: get("https://yields.llama.fi/pools",timeout=25)["data"])
+def _warm():
+    for fn in (yield_pools, fx_rates):
+        try: fn()
+        except Exception: pass
+threading.Thread(target=_warm,daemon=True).start()
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -103,7 +121,7 @@ class H(BaseHTTPRequestHandler):
                 host=host.replace("https://","").replace("http://","").split("/")[0].split(":")[0]
                 valid=False; detail=""
                 try:
-                    code,_ = curl_fetch(f"https://{host}/", timeout=10)
+                    code,_ = curl_fetch(f"https://{host}/", headers={"Range":"bytes=0-0"}, timeout=4)
                     valid=True; detail=f"HTTPS {code} with verified certificate"
                 except Exception as e:
                     detail=str(e)[:200]
@@ -119,7 +137,7 @@ class H(BaseHTTPRequestHandler):
             if p == "/cve":
                 cid=(q.get("cve_id") or q.get("cve") or q.get("id") or "").upper()
                 if not cid: return self.send_json(400,{"error":"cve_id required, e.g. CVE-2021-44228"})
-                d=get(f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cid}",timeout=20)
+                d=get(f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cid}",timeout=8)
                 vulns=d.get("vulnerabilities") or []
                 if not vulns: return self.send_json(404,{"error":f"{cid} not found in NVD"})
                 metrics=vulns[0]["cve"].get("metrics",{})
@@ -141,18 +159,31 @@ class H(BaseHTTPRequestHandler):
             if p == "/tvl":
                 proto=(q.get("protocol") or q.get("name") or "aave").lower().strip()
                 slug=proto.replace(" ","-")
-                _, body = curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=15)
+                _, body = curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=6)
                 tvl=float(body.decode())
                 return self.send_json(200, {"protocol_or_chain":slug,"protocol":slug,"tvl_usd":tvl,"source":"DefiLlama","as_of":now()})
             if p == "/yield":
-                project=(q.get("project") or "aave-v3").lower(); sym=(q.get("symbol") or "USDC").upper(); chain=q.get("chain") or "Ethereum"
-                d=get("https://yields.llama.fi/pools",timeout=25)
-                pools=[x for x in d["data"] if x.get("project")==project and x.get("symbol","").upper()==sym and x.get("chain","").lower()==chain.lower()]
+                project=(q.get("project") or "aave-v3").lower().strip().replace(" ","-")
+                project={"aave":"aave-v3","compound":"compound-v3","morpho":"morpho-blue","spark":"spark","lido":"lido","eigenlayer":"eigenlayer"}.get(project,project)
+                sym=(q.get("symbol") or "USDC").upper().strip(); chain=(q.get("chain") or "Ethereum").strip()
+                data=yield_pools()
+                def match(x,relax=0):
+                    if x.get("project")!=project: return False
+                    xs=x.get("symbol","").upper()
+                    alts={sym,{"ETH":"WETH","WETH":"ETH","BTC":"WBTC","WBTC":"BTC"}.get(sym,sym)}
+                    if relax<2 and xs not in alts: return False
+                    if relax>=2 and not any(a in xs for a in alts): return False
+                    if relax<1 and x.get("chain","").lower()!=chain.lower(): return False
+                    return True
+                pools=[]
+                for relax in (0,1,2):
+                    pools=[x for x in data if match(x,relax) and x.get("apyBase") is not None]
+                    if pools: break
                 if not pools: return self.send_json(404,{"error":"pool not found"})
                 best=max(pools,key=lambda x:x.get("tvlUsd") or 0)
-                return self.send_json(200, {"project":project,"symbol":sym,"chain":chain,
-                    "supply_apy":round(float(best["apyBase"])*100,4),"apy_percent":best["apyBase"],
-                    "tvl_usd":best.get("tvlUsd"),"source":"DefiLlama yields","as_of":now()})
+                return self.send_json(200, {"project":best.get("project"),"symbol":best.get("symbol"),"chain":best.get("chain"),
+                    "supply_apy":round(float(best["apyBase"]),4),"apy_percent":round(float(best["apyBase"]),4),
+                    "apy_total":best.get("apy"),"tvl_usd":best.get("tvlUsd"),"source":"DefiLlama yields","as_of":now()})
             if p == "/balance":
                 addr=q.get("address") or ""; chain=(q.get("chain") or "ethereum").lower(); token=(q.get("token") or "").strip()
                 if not addr: return self.send_json(400,{"error":"address required"})
