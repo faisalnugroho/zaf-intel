@@ -13,7 +13,7 @@ INTENTS = ["CRYPTO_PRICE_USD","FX_NOW_EUR","FX_NOW_CAD","FX_NOW_SEK",
 doc = {
  "version":"1","kind":"miner","slug":"zaf-intel-v2","protocol":"generic",
  "name":"ZAF Intel v2 — Exchange & DeFi data",
- "description":"Live deterministic market and on-chain data for Mission 01 Exchange and Mission 14 Web3 Native & DeFi: crypto spot prices (Coinbase), ECB FX rates and conversion (frankfurter.dev), TLS certificate validity, DNS records (Cloudflare DoH), CVE CVSS v3 scores (NVD), EVM gas prices, protocol TVL and supply APY (DefiLlama), wallet balances, transaction lookup and token total supply via public JSON-RPC. Every answer is fetched live at question time, cached briefly where safe (v3), and carries its source and timestamp.",
+ "description":"Live deterministic market and on-chain data for Mission 01 Exchange and Mission 14 Web3 Native & DeFi: crypto spot prices (Coinbase), ECB FX rates and conversion (frankfurter.dev), TLS certificate validity, DNS records (Cloudflare DoH), CVE CVSS v3 scores (NVD), EVM gas prices, protocol TVL and supply APY (DefiLlama), wallet balances, transaction lookup and token total supply via public JSON-RPC. Every answer is fetched live at question time, cached briefly where safe (v4), and carries its source and timestamp.",
  "base_url":BASE,
  # Node now requires top-level input_schema/output_schema (competitor
  # updateMiner rejections 24-25 Dec 2026); guide still calls them optional.

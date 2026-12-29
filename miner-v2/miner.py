@@ -92,7 +92,7 @@ def fx_rates():
 def yield_pools():
     return cached("pools",900,lambda: get("https://yields.llama.fi/pools",timeout=25)["data"])
 def _warm():
-    for fn in (yield_pools, fx_rates):
+    for fn in (yield_pools, fx_rates, lambda: cached("llama-chains",900,lambda: get("https://api.llama.fi/v2/chains",timeout=6))):
         try: fn()
         except Exception: pass
 threading.Thread(target=_warm,daemon=True).start()
@@ -182,11 +182,32 @@ class H(BaseHTTPRequestHandler):
                 except Exception: np=0
                 return self.send_json(200, {"chain":chain,"gas_price_gwei":gwei,"transfer_fee_usd":21000*wei/1e18*np,"as_of":now()})
             if p == "/tvl":
-                proto=(q.get("protocol") or q.get("name") or "aave").lower().strip()
-                slug=proto.replace(" ","-")
-                slug={"aave-v3":"aave","uniswap-v3":"uniswap","compound-v3":"compound","lido-dao":"lido","curve-dex":"curve-dex"}.get(slug,slug)
-                tvl=cached("tvl:"+slug,300,lambda: float(curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=6)[1].decode()))
-                return self.send_json(200, {"protocol_or_chain":slug,"protocol":slug,"tvl_usd":tvl,"source":"DefiLlama","as_of":now()})
+                proto=(q.get("protocol") or q.get("name") or q.get("chain") or "aave").lower().strip()
+                slug=proto.replace(" ","-").replace("_","-")
+                slug={"aave-v3":"aave","uniswap-v3":"uniswap","uniswap-v2":"uniswap","lido-dao":"lido",
+                 "curve":"curve-dex","curve-finance":"curve-dex","morpho":"morpho-blue","convex":"convex-finance",
+                 "yearn":"yearn-finance","frax":"frax-finance","kamino":"kamino-lend","marinade":"marinade-liquid-staking",
+                 "maker":"makerdao","sky":"sky-lending","compound-v3":"compound-v3","venus":"venus-core-pool",
+                 "trader-joe":"trader-joe-dex"}.get(slug,slug)
+                def fetch_tvl():
+                    try:
+                        return float(curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=5)[1].decode())
+                    except Exception:
+                        pass
+                    try:
+                        d=get(f"https://api.llama.fi/protocol/{slug}",timeout=5)
+                        v=d.get("tvl")
+                        if isinstance(v,(int,float)): return float(v)
+                        if isinstance(v,list) and v: return float(v[-1].get("totalLiquidityUSD"))
+                    except Exception:
+                        pass
+                    chains=cached("llama-chains",900,lambda: get("https://api.llama.fi/v2/chains",timeout=6))
+                    for c in chains:
+                        if c.get("name","").lower().replace(" ","-")==slug: return float(c.get("tvl") or 0)
+                    raise ValueError("protocol or chain not found: "+slug)
+                tvl=cached("tvl:"+slug,300,fetch_tvl)
+                return self.send_json(200, {"protocol_or_chain":slug,"protocol":slug,"chain":slug,"name":slug,
+                    "tvl_usd":tvl,"tvl":tvl,"value_usd":tvl,"source":"DefiLlama","as_of":now()})
             if p == "/yield":
                 project=(q.get("project") or "aave-v3").lower().strip().replace(" ","-")
                 project={"aave":"aave-v3","compound":"compound-v3","morpho":"morpho-blue","spark":"spark","lido":"lido","eigenlayer":"eigenlayer"}.get(project,project)
