@@ -11,6 +11,20 @@ RPC = {
  "optimism": "https://optimism-rpc.publicnode.com",
  "polygon": "https://polygon-bor-rpc.publicnode.com",
  "sepolia": "https://sepolia.drpc.org",
+ "bsc": "https://bsc-rpc.publicnode.com",
+ "avalanche": "https://avalanche-c-chain-rpc.publicnode.com",
+}
+CHAIN_ALIAS={"eth":"ethereum","mainnet":"ethereum","ethereum mainnet":"ethereum","arb":"arbitrum","arbitrum one":"arbitrum","op":"optimism","matic":"polygon","bnb":"bsc","binance":"bsc","bnb chain":"bsc","avax":"avalanche","base mainnet":"base"}
+def norm_chain(c):
+    c=(c or "ethereum").lower().strip(); return CHAIN_ALIAS.get(c,c)
+NATIVE={"ethereum":"ETH","base":"ETH","arbitrum":"ETH","optimism":"ETH","polygon":"MATIC","sepolia":"ETH","bsc":"BNB","avalanche":"AVAX"}
+CHAIN_TOKENS={
+ ("arbitrum","USDC"):("0xaf88d065e77c8cC2239327C5EDb3A432268e5831",6),
+ ("base","USDC"):("0x833589fCD6eDb6E08f4c7C295285B039A2eF3867",6),
+ ("polygon","USDC"):("0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",6),
+ ("optimism","USDC"):("0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",6),
+ ("arbitrum","USDT"):("0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",6),
+ ("polygon","USDT"):("0xc2132D05D31c914a87C6611C10748AEb04B58e8F",6),
 }
 TOKENS = {  # symbol -> (chain, address, decimals)
  "USDC": ("ethereum","0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",6),
@@ -39,7 +53,7 @@ def get(url, headers=None, timeout=6):
     _, body = curl_fetch(url, headers, timeout=timeout)
     return json.loads(body)
 def rpc(chain, method, params):
-    url = RPC.get(chain.lower(), RPC["ethereum"])
+    url = RPC.get(norm_chain(chain), RPC["ethereum"])
     last = None
     for _ in range(2):
         try:
@@ -54,6 +68,8 @@ def price(sym):
     sym = sym.upper().strip()
     return cached("price:"+sym,30,lambda: _price_live(sym))
 def _price_live(sym):
+    sym=sym.split("/")[0].split("-")[0].strip().upper()
+    sym={"BITCOIN":"BTC","ETHEREUM":"ETH","SOLANA":"SOL","DOGECOIN":"DOGE","CARDANO":"ADA","CHAINLINK":"LINK","POLKADOT":"DOT","LITECOIN":"LTC","RIPPLE":"XRP"}.get(sym,sym)
     try:
         d = get(f"https://api.coinbase.com/v2/prices/{sym}-USD/spot")
         return float(d["data"]["amount"]), "coinbase"
@@ -150,17 +166,17 @@ class H(BaseHTTPRequestHandler):
                 if score is None: return self.send_json(404,{"error":f"no CVSS score for {cid}"})
                 return self.send_json(200, {"cve_id":cid,"cvss_score":score,"severity":severity,"cvss_version":version,"source":"NVD","as_of":now()})
             if p == "/gas":
-                chain=(q.get("chain") or "ethereum").lower()
-                wei=int(rpc(chain,"eth_gasPrice",[]),16); gwei=wei/1e9
-                native={"ethereum":"ETH","base":"ETH","arbitrum":"ETH","optimism":"ETH","polygon":"MATIC","sepolia":"ETH"}.get(chain,"ETH")
+                chain=norm_chain(q.get("chain"))
+                wei=cached("gas:"+chain,15,lambda: int(rpc(chain,"eth_gasPrice",[]),16)); gwei=wei/1e9
+                native=NATIVE.get(chain,"ETH")
                 try: np,_=price(native)
                 except Exception: np=0
                 return self.send_json(200, {"chain":chain,"gas_price_gwei":gwei,"transfer_fee_usd":21000*wei/1e18*np,"as_of":now()})
             if p == "/tvl":
                 proto=(q.get("protocol") or q.get("name") or "aave").lower().strip()
                 slug=proto.replace(" ","-")
-                _, body = curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=6)
-                tvl=float(body.decode())
+                slug={"aave-v3":"aave","uniswap-v3":"uniswap","compound-v3":"compound","lido-dao":"lido","curve-dex":"curve-dex"}.get(slug,slug)
+                tvl=cached("tvl:"+slug,300,lambda: float(curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=6)[1].decode()))
                 return self.send_json(200, {"protocol_or_chain":slug,"protocol":slug,"tvl_usd":tvl,"source":"DefiLlama","as_of":now()})
             if p == "/yield":
                 project=(q.get("project") or "aave-v3").lower().strip().replace(" ","-")
@@ -185,20 +201,25 @@ class H(BaseHTTPRequestHandler):
                     "supply_apy":round(float(best["apyBase"]),4),"apy_percent":round(float(best["apyBase"]),4),
                     "apy_total":best.get("apy"),"tvl_usd":best.get("tvlUsd"),"source":"DefiLlama yields","as_of":now()})
             if p == "/balance":
-                addr=q.get("address") or ""; chain=(q.get("chain") or "ethereum").lower(); token=(q.get("token") or "").strip()
+                addr=(q.get("address") or "").strip(); chain=norm_chain(q.get("chain")); token=(q.get("token") or "").strip()
                 if not addr: return self.send_json(400,{"error":"address required"})
-                if token:
-                    if token.upper() in TOKENS: _,taddr,dec=TOKENS[token.upper()]
-                    elif token.startswith("0x"): taddr,dec=token,18
-                    else: return self.send_json(404,{"error":"unknown token"})
-                    data="0x70a08231"+addr.lower().replace("0x","").rjust(64,"0")
-                    res=rpc(chain,"eth_call",[{"to":taddr,"data":data},"latest"])
-                    bal=int(res,16)/10**dec
-                else:
-                    bal=int(rpc(chain,"eth_getBalance",[addr,"latest"]),16)/1e18
-                return self.send_json(200, {"address":addr,"chain":chain,"token":token or "native","balance":bal,"as_of":now()})
+                if addr.endswith(".eth"):
+                    try: addr=get(f"https://api.ensideas.com/ens/resolve/{addr}",timeout=4)["address"]
+                    except Exception: return self.send_json(404,{"error":"ENS name not resolved"})
+                sym=token.split()[0].upper() if token else ""
+                if not token or sym in (NATIVE.get(chain,"ETH"),"ETH","MATIC","POL","BNB","AVAX","NATIVE"):
+                    bal=cached(f"bal:{chain}:{addr.lower()}:native",15,lambda: int(rpc(chain,"eth_getBalance",[addr,"latest"]),16)/1e18)
+                    return self.send_json(200, {"address":addr,"chain":chain,"token":sym or NATIVE.get(chain,"ETH"),"balance":bal,"as_of":now()})
+                if (chain,sym) in CHAIN_TOKENS: taddr,dec=CHAIN_TOKENS[(chain,sym)]
+                elif sym in TOKENS: _,taddr,dec=TOKENS[sym]
+                elif token.startswith("0x"): taddr,dec=token.split()[0],18
+                else: return self.send_json(200, {"address":addr,"chain":chain,"token":sym,"balance":0,"note":"token not tracked on this chain","as_of":now()})
+                data="0x70a08231"+addr.lower().replace("0x","").rjust(64,"0")
+                bal=cached(f"bal:{chain}:{addr.lower()}:{taddr.lower()}",15,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":data},"latest"]),16)/10**dec)
+                return self.send_json(200, {"address":addr,"chain":chain,"token":sym,"balance":bal,"as_of":now()})
             if p == "/tx":
-                txh=q.get("tx_hash") or q.get("hash") or ""; chain=(q.get("chain") or "ethereum").lower()
+                txh=(q.get("tx_hash") or q.get("hash") or "").strip(); chain=norm_chain(q.get("chain"))
+                if txh and not txh.startswith("0x"): txh="0x"+txh
                 if not txh: return self.send_json(400,{"error":"tx_hash required"})
                 tx=rpc(chain,"eth_getTransactionByHash",[txh])
                 if not tx: return self.send_json(200,{"tx_hash":txh,"chain":chain,"status":"not_found","as_of":now()})
@@ -212,12 +233,13 @@ class H(BaseHTTPRequestHandler):
                 token=(q.get("token") or "USDC").strip()
                 # token may arrive as "USDC on Ethereum" etc.
                 word=token.split()[0].upper()
+                word={"WETH":"WETH","ETH":"WETH","WBTC":"WBTC","BTC":"WBTC"}.get(word,word)
                 if word in TOKENS: chain,taddr,dec=TOKENS[word]
                 elif token.startswith("0x"): chain,taddr,dec="ethereum",token.split()[0],18
                 else: return self.send_json(404,{"error":"unknown token; use symbol like USDC or contract address"})
-                res=rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"])
+                supply=cached("supply:"+taddr.lower(),60,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":"0x18160ddd"},"latest"]),16)/10**dec)
                 return self.send_json(200, {"token":word,"chain":chain,"contract":taddr,
-                    "total_supply":int(res,16)/10**dec,"as_of":now()})
+                    "total_supply":supply,"as_of":now()})
             return self.send_json(404, {"error":"unknown endpoint","path":p})
         except Exception as e:
             return self.send_json(502, {"error":str(e)[:300],"path":p,"as_of":now()})
