@@ -314,6 +314,9 @@ intent_mapping:
         path: has_record
   CVE_LOOKUP_CVSS:
     endpoint: /cve
+    input:
+      cve_id:
+        from: cve_id
     output:
       cvss_score:
         path: cvss_score
