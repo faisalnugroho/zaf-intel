@@ -50,7 +50,7 @@ doc = {
   "CURRENCY_EXCHANGE_CONVERT":{"endpoint":"/convert","input":{"from_currency":{"from":"from_currency"},"to_currency":{"from":"to_currency"},"amount":{"from":"amount"}},"output":{"converted_amount":{"path":"converted_amount"}}},
   "SSL_VERIFICATION_CERT":{"endpoint":"/ssl","input":{"host":{"from":"host"}},"output":{"certificate_valid":{"path":"certificate_valid"}}},
   "DNS_RECORD_LOOKUP_GENERAL":{"endpoint":"/dns","input":{"name":{"from":"name"},"record_type":{"from":"record_type"}},"output":{"has_record":{"path":"has_record"}}},
-  "CVE_LOOKUP_CVSS":{"endpoint":"/cve","output":{"cvss_score":{"path":"cvss_score"}}},
+  "CVE_LOOKUP_CVSS":{"endpoint":"/cve","input":{"cve_id":{"from":"cve_id"}},"output":{"cvss_score":{"path":"cvss_score"}}},
   "CRYPTO_YIELD_RATE_GENERAL":{"endpoint":"/yield","input":{"project":{"from":"project"},"symbol":{"from":"symbol"},"chain":{"from":"chain"}},"output":{"supply_apy":{"path":"supply_apy"}}},
   "ONCHAIN_TX_LOOKUP_GENERAL":{"endpoint":"/tx","input":{"tx_hash":{"from":"tx_hash"},"chain":{"from":"chain"}},"output":{"tx_hash":{"path":"tx_hash"},"status":{"path":"status"},"from":{"path":"from"},"to":{"path":"to"},"block_number":{"path":"block_number"}}},
  },
