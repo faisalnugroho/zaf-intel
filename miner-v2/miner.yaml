@@ -186,21 +186,6 @@ endpoints:
         intents:
         - '*'
         description: CVE identifier, e.g. CVE-2021-44228
-- path: /tvl
-  external_path: /tvl
-  method: GET
-  description: Total value locked in US dollars for a DeFi protocol, from DefiLlama. Param protocol is
-    the DefiLlama slug, e.g. aave, uniswap, lido. Returns tvl_usd as a number.
-  intents:
-  - TVL_LOOKUP_GENERAL
-  params:
-    query:
-      required:
-      - name: protocol
-        type: string
-        intents:
-        - '*'
-        description: DeFi protocol slug, e.g. aave
 - path: /yield
   external_path: /yield
   method: GET
@@ -227,31 +212,6 @@ endpoints:
         intents:
         - '*'
         description: Chain of the pool, e.g. Ethereum
-- path: /balance
-  external_path: /balance
-  method: GET
-  description: Native coin or ERC-20 token balance of a wallet address on an EVM chain, via public JSON-RPC.
-    Params address, chain, and optional token symbol or contract. Returns balance in whole units.
-  intents:
-  - WALLET_BALANCE_CHECK_GENERAL
-  params:
-    query:
-      required:
-      - name: address
-        type: string
-        intents:
-        - '*'
-        description: Wallet address, 0x-prefixed
-      - name: chain
-        type: string
-        intents:
-        - '*'
-        description: Chain, e.g. ethereum or base
-      - name: token
-        type: string
-        intents:
-        - '*'
-        description: Token symbol or contract address; empty for native coin
 - path: /tx
   external_path: /tx
   method: GET
@@ -284,9 +244,7 @@ semantics:
   - SSL_VERIFICATION_CERT
   - DNS_RECORD_LOOKUP_GENERAL
   - CVE_LOOKUP_CVSS
-  - TVL_LOOKUP_GENERAL
   - CRYPTO_YIELD_RATE_GENERAL
-  - WALLET_BALANCE_CHECK_GENERAL
   - ONCHAIN_TX_LOOKUP_GENERAL
 intent_mapping:
   CRYPTO_PRICE_USD:
@@ -359,18 +317,6 @@ intent_mapping:
     output:
       cvss_score:
         path: cvss_score
-  TVL_LOOKUP_GENERAL:
-    endpoint: /tvl
-    input:
-      protocol:
-        from: protocol
-    output:
-      protocol_or_chain:
-        path: protocol_or_chain
-      tvl_usd:
-        path: tvl_usd
-      as_of:
-        path: as_of
   CRYPTO_YIELD_RATE_GENERAL:
     endpoint: /yield
     input:
@@ -383,22 +329,6 @@ intent_mapping:
     output:
       supply_apy:
         path: supply_apy
-  WALLET_BALANCE_CHECK_GENERAL:
-    endpoint: /balance
-    input:
-      address:
-        from: address
-      chain:
-        from: chain
-      token:
-        from: token
-    output:
-      address:
-        path: address
-      chain:
-        path: chain
-      balance:
-        path: balance
   ONCHAIN_TX_LOOKUP_GENERAL:
     endpoint: /tx
     input:
