@@ -14,7 +14,7 @@ RPC = {
  "bsc": "https://bsc-rpc.publicnode.com",
  "avalanche": "https://avalanche-c-chain-rpc.publicnode.com",
 }
-CHAIN_ALIAS={"eth":"ethereum","mainnet":"ethereum","ethereum mainnet":"ethereum","arb":"arbitrum","arbitrum one":"arbitrum","op":"optimism","matic":"polygon","bnb":"bsc","binance":"bsc","bnb chain":"bsc","avax":"avalanche","base mainnet":"base"}
+CHAIN_ALIAS={"eth":"ethereum","mainnet":"ethereum","ethereum mainnet":"ethereum","arb":"arbitrum","arbitrum one":"arbitrum","op":"optimism","matic":"polygon","bnb":"bsc","binance":"bsc","bnb chain":"bsc","avax":"avalanche","base mainnet":"base","1":"ethereum","8453":"base","42161":"arbitrum","10":"optimism","137":"polygon","11155111":"sepolia","56":"bsc","43114":"avalanche","eth mainnet":"ethereum","polygon pos":"polygon","avalanche c-chain":"avalanche"}
 def norm_chain(c):
     c=(c or "ethereum").lower().strip(); return CHAIN_ALIAS.get(c,c)
 NATIVE={"ethereum":"ETH","base":"ETH","arbitrum":"ETH","optimism":"ETH","polygon":"MATIC","sepolia":"ETH","bsc":"BNB","avalanche":"AVAX"}
@@ -188,12 +188,17 @@ class H(BaseHTTPRequestHandler):
                  "curve":"curve-dex","curve-finance":"curve-dex","morpho":"morpho-blue","convex":"convex-finance",
                  "yearn":"yearn-finance","frax":"frax-finance","kamino":"kamino-lend","marinade":"marinade-liquid-staking",
                  "maker":"makerdao","sky":"sky-lending","compound-v3":"compound-v3","venus":"venus-core-pool",
-                 "trader-joe":"trader-joe-dex"}.get(slug,slug)
+                 "trader-joe":"trader-joe-dex","compound":"compound-v3","pancakeswap":"pancakeswap-amm","sushiswap":"sushi","balancer":"balancer-v2","gmx":"gmx-v2-perps","pendle":"pendle-v2","ether-fi":"ether.fi-stake","ethena":"ethena-usde","sky":"sky-lending","spark":"spark-lending","morpho-blue":"morpho-blue","aave-v2":"aave","uniswap-v4":"uniswap"}.get(slug,slug)
                 def fetch_tvl():
-                    try:
-                        return float(curl_fetch(f"https://api.llama.fi/tvl/{slug}", timeout=5)[1].decode())
-                    except Exception:
-                        pass
+                    cands=[slug]
+                    for suf in ("-v3","-v2","-v4","-dex","-finance","-protocol","-lending"):
+                        if slug.endswith(suf): cands.append(slug[:-len(suf)])
+                    cands += [slug+"-v3",slug+"-v2",slug+"-dex"]
+                    for cand in dict.fromkeys(cands):
+                        try:
+                            return float(curl_fetch(f"https://api.llama.fi/tvl/{cand}", timeout=5)[1].decode())
+                        except Exception:
+                            continue
                     try:
                         d=get(f"https://api.llama.fi/protocol/{slug}",timeout=5)
                         v=d.get("tvl")
@@ -233,19 +238,45 @@ class H(BaseHTTPRequestHandler):
             if p == "/balance":
                 addr=(q.get("address") or "").strip(); chain=norm_chain(q.get("chain")); token=(q.get("token") or "").strip()
                 if not addr: return self.send_json(400,{"error":"address required"})
+                sym=token.split()[0].upper().strip(".,") if token else ""
+                if chain=="solana" or (not addr.startswith("0x") and sym in ("SOL","USDC","USDT") and chain in ("solana","ethereum")):
+                    if sym in ("USDC","USDT"):
+                        mint={"USDC":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","USDT":"Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"}[sym]
+                        def sol_tok():
+                            _,b=curl_fetch("https://api.mainnet-beta.solana.com",data=json.dumps({"jsonrpc":"2.0","id":1,"method":"getTokenAccountsByOwner","params":[addr,{"mint":mint},{"encoding":"jsonParsed"}]}).encode(),timeout=6)
+                            accs=json.loads(b)["result"]["value"]
+                            return sum(float(a["account"]["data"]["parsed"]["info"]["tokenAmount"]["uiAmount"] or 0) for a in accs)
+                        bal=cached(f"bal:solana:{addr}:{sym}",15,sol_tok)
+                    else:
+                        def sol_nat():
+                            _,b=curl_fetch("https://api.mainnet-beta.solana.com",data=json.dumps({"jsonrpc":"2.0","id":1,"method":"getBalance","params":[addr]}).encode(),timeout=6)
+                            return json.loads(b)["result"]["value"]/1e9
+                        bal=cached(f"bal:solana:{addr}:native",15,sol_nat); sym=sym or "SOL"
+                    return self.send_json(200, {"address":addr,"chain":"solana","token":sym,"balance":bal,"as_of":now()})
+                if chain=="bitcoin" or sym=="BTC":
+                    d=get(f"https://blockstream.info/api/address/{addr}",timeout=6)["chain_stats"]
+                    bal=(d["funded_txo_sum"]-d["spent_txo_sum"])/1e8
+                    return self.send_json(200, {"address":addr,"chain":"bitcoin","token":"BTC","balance":bal,"as_of":now()})
                 if addr.endswith(".eth"):
                     try: addr=get(f"https://api.ensideas.com/ens/resolve/{addr}",timeout=4)["address"]
                     except Exception: return self.send_json(404,{"error":"ENS name not resolved"})
-                sym=token.split()[0].upper() if token else ""
                 if not token or sym in (NATIVE.get(chain,"ETH"),"ETH","MATIC","POL","BNB","AVAX","NATIVE"):
                     bal=cached(f"bal:{chain}:{addr.lower()}:native",15,lambda: int(rpc(chain,"eth_getBalance",[addr,"latest"]),16)/1e18)
                     return self.send_json(200, {"address":addr,"chain":chain,"token":sym or NATIVE.get(chain,"ETH"),"balance":bal,"as_of":now()})
                 if (chain,sym) in CHAIN_TOKENS: taddr,dec=CHAIN_TOKENS[(chain,sym)]
-                elif sym in TOKENS: _,taddr,dec=TOKENS[sym]
-                elif token.startswith("0x"): taddr,dec=token.split()[0],18
-                else: return self.send_json(200, {"address":addr,"chain":chain,"token":sym,"balance":0,"note":"token not tracked on this chain","as_of":now()})
+                elif token.startswith("0x") and len(token.split()[0])==42:
+                    taddr=token.split()[0]
+                    def _dec(taddr=taddr,chain=chain):
+                        r=rpc(chain,"eth_call",[{"to":taddr,"data":"0x313ce567"},"latest"])
+                        return int(r,16) if r and r!="0x" else 18
+                    dec=cached(f"dec:{chain}:{taddr.lower()}",86400,_dec)
+                elif sym in TOKENS and chain=="ethereum": _,taddr,dec=TOKENS[sym]
+                else: return self.send_json(404,{"error":"token not tracked on this chain"})
                 data="0x70a08231"+addr.lower().replace("0x","").rjust(64,"0")
-                bal=cached(f"bal:{chain}:{addr.lower()}:{taddr.lower()}",15,lambda: int(rpc(chain,"eth_call",[{"to":taddr,"data":data},"latest"]),16)/10**dec)
+                def _bal(taddr=taddr,dec=dec,chain=chain,addr=addr,data=data):
+                    r=rpc(chain,"eth_call",[{"to":taddr,"data":data},"latest"])
+                    return (int(r,16) if r and r!="0x" else 0)/10**dec
+                bal=cached(f"bal:{chain}:{addr.lower()}:{taddr.lower()}",15,_bal)
                 return self.send_json(200, {"address":addr,"chain":chain,"token":sym,"balance":bal,"as_of":now()})
             if p == "/tx":
                 txh=(q.get("tx_hash") or q.get("hash") or "").strip(); chain=norm_chain(q.get("chain"))
