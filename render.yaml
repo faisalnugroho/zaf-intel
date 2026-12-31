@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: zaf-intel-v2
+    runtime: python
+    plan: free
+    rootDir: miner-v2
+    buildCommand: "true"
+    startCommand: "python miner.py"
+    healthCheckPath: /health

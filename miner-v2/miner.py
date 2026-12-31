@@ -44,7 +44,18 @@ def curl_fetch(url, headers=None, data=None, timeout=6):
     for k,v in (headers or {}).items(): cmd += ["-H", f"{k}: {v}"]
     if data is not None: cmd += ["-H","Content-Type: application/json","--data-binary", data.decode()]
     cmd.append(url)
-    out = subprocess.run(cmd, capture_output=True, timeout=timeout+5)
+    try:
+        out = subprocess.run(cmd, capture_output=True, timeout=timeout+5)
+    except FileNotFoundError:
+        # No curl binary (e.g. Render image): fall back to urllib, which
+        # works fine outside this VM's egress proxy.
+        req = urllib.request.Request(url, data=data, headers={"User-Agent":"zaf-intel-v2/1.0", **(headers or {})})
+        if data is not None: req.add_header("Content-Type","application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
     body, _, code = out.stdout.rpartition(b"\n")
     if out.returncode != 0:
         raise RuntimeError(f"curl exit {out.returncode}: {out.stderr.decode(errors='replace')[:200]}")
